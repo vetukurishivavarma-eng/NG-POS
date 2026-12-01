@@ -1639,7 +1639,8 @@ inventoryRouter.get(
           : []),
         ...stores.flatMap((s) => [
           String(stockBy.get(`${p.id}:${s.id}`) ?? 0),
-          money(priceBy.get(`${p.id}:${s.id}`)),
+          // A shop with no price of its own charges the main one, so the file says so.
+          money(priceBy.get(`${p.id}:${s.id}`) ?? num(p.sellingPrice)),
         ]),
       ]
         .map(csvCell)

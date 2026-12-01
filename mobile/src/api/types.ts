@@ -396,6 +396,8 @@ export interface ProductDraft {
    * store's id; the server rejects a price change with neither.
    */
   store_id?: string;
+  /** Each shop's own price from the "Price per shop" grid; null = follow selling_price. */
+  store_prices?: { store_id: string; price: number | null }[];
 }
 
 /* --------------------------------------------------------------- stock moves */

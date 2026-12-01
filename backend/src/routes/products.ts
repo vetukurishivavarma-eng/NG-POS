@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { prisma } from '../prisma.js';
+import { prisma, type TxClient } from '../prisma.js';
 import { asyncHandler } from '../middleware/error.js';
 import {
   assertStoreAccess,
@@ -61,6 +61,39 @@ const productSchema = z.object({
   is_active: z.boolean().default(true),
   image_base64: z.string().nullable().optional(),
 });
+
+/**
+ * Per-shop prices from the product screen's "Price per shop" grid, written in
+ * the same save as the product. A number sets that shop's own price; null
+ * clears it so the shop follows the main selling price again. Shops not
+ * listed are left alone.
+ */
+const storePricesField = z
+  .array(z.object({ store_id: z.string().uuid(), price: z.number().min(0).nullable() }))
+  .optional();
+
+async function writeStorePrices(
+  tx: TxClient,
+  organizationId: string,
+  productId: string,
+  rows: { store_id: string; price: number | null }[] | undefined
+) {
+  if (!rows || rows.length === 0) return;
+  const ids = [...new Set(rows.map((r) => r.store_id))];
+  const owned = await tx.store.count({ where: { id: { in: ids }, organizationId } });
+  if (owned !== ids.length) throw badRequest('One of the shops in the price list does not exist.');
+  for (const r of rows) {
+    if (r.price === null) {
+      await tx.storePrice.deleteMany({ where: { storeId: r.store_id, productId } });
+    } else {
+      await tx.storePrice.upsert({
+        where: { storeId_productId: { storeId: r.store_id, productId } },
+        create: { storeId: r.store_id, productId, price: r.price },
+        update: { price: r.price },
+      });
+    }
+  }
+}
 
 const listQuery = z.object({
   search: z.string().optional(),
@@ -338,10 +371,12 @@ productsRouter.post(
   '/',
   requireCapability('products.write'),
   asyncHandler(async (req, res) => {
-    const body = productSchema.parse(req.body);
-    const product = await prisma.product.create({
+    const body = productSchema.extend({ store_prices: storePricesField }).parse(req.body);
+    const organizationId = currentUser(req).organizationId;
+    const product = await prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({
       data: {
-        organizationId: currentUser(req).organizationId,
+        organizationId,
         name: body.name,
         description: body.description ?? null,
         sku: body.sku,
@@ -358,6 +393,9 @@ productsRouter.post(
         isActive: body.is_active,
         imageBase64: body.image_base64 ?? null,
       },
+      });
+      await writeStorePrices(tx, organizationId, created.id, body.store_prices);
+      return created;
     });
     res.status(201).json(serializeProduct(product, await mayViewCosts(currentUser(req))));
   })
@@ -374,7 +412,7 @@ productsRouter.put(
   asyncHandler(async (req, res) => {
     const body = productSchema
       .partial()
-      .extend({ store_id: z.string().uuid().optional() })
+      .extend({ store_id: z.string().uuid().optional(), store_prices: storePricesField })
       .parse(req.body);
     const user = currentUser(req);
     const organizationId = user.organizationId;
@@ -477,6 +515,11 @@ productsRouter.put(
           await tx.inventory.updateMany({ where: { productId: existing.id }, data: { expiryDate: null } });
         }
       }
+
+      // After the main price, so a grid that sets every shop wins over the
+      // "All Shops" reset above. Full-write accounts only: a shop login prices
+      // its own store through store_id, never another shop's.
+      if (fullWrite) await writeStorePrices(tx, organizationId, existing.id, body.store_prices);
 
       return updated;
     });

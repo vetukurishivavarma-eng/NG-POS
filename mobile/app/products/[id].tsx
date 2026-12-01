@@ -76,12 +76,19 @@ export default function ProductFormScreen() {
    * automatically and never sees this control).
    */
   const [priceStoreId, setPriceStoreId] = useState('');
+  /**
+   * "Price per shop" grid (client request 2026-12-02): every shop's own price
+   * on the same screen. Blank = that shop charges the main selling price.
+   * Only sent once touched, so a plain edit never rewrites shop prices.
+   */
+  const [shopPrices, setShopPrices] = useState<Record<string, string>>({});
+  const [shopPricesTouched, setShopPricesTouched] = useState(false);
 
   const currentStore = useStoreSelection((s) => s.selected);
   const storesQuery = useQuery({
     queryKey: ['stores', 'list'],
     queryFn: () => storesApi.list(),
-    enabled: fullWrite && !isNew,
+    enabled: fullWrite,
   });
 
   // A shop login's own price/expiry for this product — not the master
@@ -115,6 +122,14 @@ export default function ProductFormScreen() {
     setChemicalName(loaded.chemical_name ?? '');
     setExpiryDate(loaded.expiry_date ?? '');
     setIsActive(loaded.is_active);
+    setShopPrices(
+      Object.fromEntries(
+        (loaded.store_overrides ?? [])
+          .filter((o) => o.price !== null)
+          .map((o) => [o.store_id, moneyToInput(o.price as number)])
+      )
+    );
+    setShopPricesTouched(false);
   }, [loaded]);
 
   // Arriving from a shop-scoped Products list (`?store=`) means the admin was
@@ -166,8 +181,11 @@ export default function ProductFormScreen() {
       expiry: expiryDate.trim() && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate.trim())
         ? 'Write it year first: 2027-07-15.'
         : null,
+      shopPrices: Object.values(shopPrices).some((v) => parseMoney(v) === null)
+        ? 'Each shop price must be a number (or blank for the main price).'
+        : null,
     }),
-    [name, sku, costValue, sellValue, showCosts, expiryDate]
+    [name, sku, costValue, sellValue, showCosts, expiryDate, shopPrices]
   );
 
   const save = useMutation({
@@ -214,7 +232,7 @@ export default function ProductFormScreen() {
 
   function submit() {
     setSubmitted(true);
-    if (errors.name || errors.sku || errors.cost || errors.selling || errors.expiry) return;
+    if (errors.name || errors.sku || errors.cost || errors.selling || errors.expiry || errors.shopPrices) return;
 
     save.mutate({
       name: name.trim(),
@@ -239,7 +257,17 @@ export default function ProductFormScreen() {
       // Only meaningful on an existing product — a brand-new one has no other
       // store's price to leave alone. "" (All Shops) omits the field, which is
       // the org-wide base price, same as before this picker existed.
-      ...(!isNew && priceStoreId ? { store_id: priceStoreId } : {}),
+      // A touched grid is the whole truth for shop prices: the main price
+      // above becomes the base for every blank shop, so the picker is ignored.
+      ...(!isNew && priceStoreId && !shopPricesTouched ? { store_id: priceStoreId } : {}),
+      ...(shopPricesTouched
+        ? {
+            store_prices: (storesQuery.data ?? []).map((s) => ({
+              store_id: s.id,
+              price: shopPrices[s.id]?.trim() ? parseMoney(shopPrices[s.id] as string) : null,
+            })),
+          }
+        : {}),
     });
   }
 
@@ -579,6 +607,33 @@ export default function ProductFormScreen() {
                     setExpiryDate(o.expiry_date ?? '');
                   }}
                 />
+              ) : null}
+              {(storesQuery.data ?? []).length > 0 ? (
+                <View style={styles.overridesCard}>
+                  <Text style={styles.overridesTitle}>Price per shop</Text>
+                  <Text style={styles.overridesHint}>
+                    Leave a shop blank to charge the selling price above
+                    {sellValue ? ` (${formatKwacha(sellValue)})` : ''}.
+                    {!isNew && shopPricesTouched ? ' Saving sets every shop exactly as listed here.' : ''}
+                  </Text>
+                  {(storesQuery.data ?? []).map((s) => (
+                    <Field
+                      key={s.id}
+                      label={s.name}
+                      value={shopPrices[s.id] ?? ''}
+                      onChangeText={(v) => {
+                        setShopPrices((prev) => ({ ...prev, [s.id]: v }));
+                        setShopPricesTouched(true);
+                      }}
+                      placeholder={sellValue ? String(sellValue) : '0.00'}
+                      keyboardType="decimal-pad"
+                      prefix="K"
+                    />
+                  ))}
+                  {submitted && errors.shopPrices ? (
+                    <Text style={{ color: colors.danger }}>{errors.shopPrices}</Text>
+                  ) : null}
+                </View>
               ) : null}
               {/* Margin is the cost price with subtraction applied, so it goes
                   wherever the cost price goes — same gate as the read-only
