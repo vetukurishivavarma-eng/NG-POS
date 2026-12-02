@@ -11,9 +11,10 @@ const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const key = (y: number, m: number, d: number) =>
   `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
-function Field({ label, value, onPress }: { label: string; value: string; onPress: () => void }) {
+function Field({ label, value, onPress, grow }: { label: string; value: string; onPress: () => void; grow?: boolean }) {
+  // grow only for side-by-side fields (date From/To). flex:1 in a vertical toolbar collapses the field to 0 height.
   return (
-    <Pressable onPress={onPress} style={styles.field}>
+    <Pressable onPress={onPress} style={[styles.field, grow && { flex: 1 }]}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <Text style={styles.fieldValue} numberOfLines={1}>
         {value} ▾
@@ -53,7 +54,7 @@ export function DateField({
 
   return (
     <>
-      <Field label={label} value={value} onPress={() => setOpen(true)} />
+      <Field label={label} value={value} onPress={() => setOpen(true)} grow />
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
@@ -184,7 +185,6 @@ export function MultiSelectField({
 
 const styles = StyleSheet.create({
   field: {
-    flex: 1,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
