@@ -3,7 +3,7 @@ import { AppState, Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
 
-import { analytics } from '../api/endpoints';
+import { analytics, stockCounts } from '../api/endpoints';
 import { useAuth, useCan } from '../store/auth';
 import { formatKwacha } from '../theme';
 import { ensureNotificationPermission } from './reminder';
@@ -11,6 +11,75 @@ import { ensureNotificationPermission } from './reminder';
 const SEEN_KEY = 'below_cost_seen';
 const CHANNEL = 'below-cost';
 const EVERY_MS = 60_000;
+const OVERSOLD_SEEN_KEY = 'oversold_seen';
+const OVERSOLD_CHANNEL = 'oversold-after-count';
+
+async function checkBelowCost() {
+  const seen = await SecureStore.getItemAsync(SEEN_KEY);
+  if (!seen) {
+    // First run on this phone: start from now, don't replay history.
+    await SecureStore.setItemAsync(SEEN_KEY, new Date().toISOString());
+    return;
+  }
+  const rows = await analytics.belowCostSales({ since: seen });
+  if (!rows.length) return;
+  if (await ensureNotificationPermission()) {
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(CHANNEL, {
+        name: 'Below-cost sales',
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    for (const r of rows.slice(0, 5)) {
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: 'Sold below cost',
+          body: `${r.product_name} × ${r.quantity} at ${r.store_name} by ${r.cashier_name || 'unknown'} — loss ${formatKwacha(r.loss)}`,
+          data: { route: `/transaction/${r.transaction_id}` },
+          ...(Platform.OS === 'android' ? { channelId: CHANNEL } : {}),
+        },
+        trigger: null,
+      });
+    }
+  }
+  const newest = Math.max(...rows.map((r) => new Date(r.created_at).getTime()));
+  await SecureStore.setItemAsync(SEEN_KEY, new Date(newest + 1).toISOString());
+}
+
+/**
+ * A sale that took a product below zero at a shop after it was counted there:
+ * the till sold what the count says is not on the shelf (client 2026-12-06).
+ */
+async function checkOversold() {
+  const seen = await SecureStore.getItemAsync(OVERSOLD_SEEN_KEY);
+  if (!seen) {
+    await SecureStore.setItemAsync(OVERSOLD_SEEN_KEY, new Date().toISOString());
+    return;
+  }
+  const rows = await stockCounts.oversold(seen);
+  if (!rows.length) return;
+  if (await ensureNotificationPermission()) {
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(OVERSOLD_CHANNEL, {
+        name: 'Sold more than counted',
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    for (const r of rows.slice(0, 5)) {
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: 'Sold more than the count',
+          body: `${r.product_name} × ${r.quantity} at ${r.store_name} — stock now ${r.balance} (below the last count)`,
+          data: r.transaction_id ? { route: `/transaction/${r.transaction_id}` } : {},
+          ...(Platform.OS === 'android' ? { channelId: OVERSOLD_CHANNEL } : {}),
+        },
+        trigger: null,
+      });
+    }
+  }
+  const newest = Math.max(...rows.map((r) => new Date(r.created_at).getTime()));
+  await SecureStore.setItemAsync(OVERSOLD_SEEN_KEY, new Date(newest + 1).toISOString());
+}
 
 /**
  * Tells an owner when a sale goes out below cost: asks the server once a
@@ -30,41 +99,10 @@ export function useBelowCostAlerts() {
     const check = async () => {
       if (busy || AppState.currentState !== 'active') return;
       busy = true;
-      try {
-        const seen = await SecureStore.getItemAsync(SEEN_KEY);
-        if (!seen) {
-          // First run on this phone: start from now, don't replay history.
-          await SecureStore.setItemAsync(SEEN_KEY, new Date().toISOString());
-          return;
-        }
-        const rows = await analytics.belowCostSales({ since: seen });
-        if (!rows.length) return;
-        if (await ensureNotificationPermission()) {
-          if (Platform.OS === 'android') {
-            await Notifications.setNotificationChannelAsync(CHANNEL, {
-              name: 'Below-cost sales',
-              importance: Notifications.AndroidImportance.HIGH,
-            });
-          }
-          for (const r of rows.slice(0, 5)) {
-            await Notifications.scheduleNotificationAsync({
-              content: {
-                title: 'Sold below cost',
-                body: `${r.product_name} × ${r.quantity} at ${r.store_name} by ${r.cashier_name || 'unknown'} — loss ${formatKwacha(r.loss)}`,
-                data: { route: `/transaction/${r.transaction_id}` },
-                ...(Platform.OS === 'android' ? { channelId: CHANNEL } : {}),
-              },
-              trigger: null,
-            });
-          }
-        }
-        const newest = Math.max(...rows.map((r) => new Date(r.created_at).getTime()));
-        await SecureStore.setItemAsync(SEEN_KEY, new Date(newest + 1).toISOString());
-      } catch {
-        // Offline or a server hiccup: try again next minute.
-      } finally {
-        busy = false;
-      }
+      // Independent: one failing (offline, server hiccup) never blocks the other.
+      await checkBelowCost().catch(() => undefined);
+      await checkOversold().catch(() => undefined);
+      busy = false;
     };
 
     void check();

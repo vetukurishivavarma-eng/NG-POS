@@ -187,6 +187,59 @@ export interface DailyReport {
   top_items?: { name: string; quantity: number; total: number }[];
   /** Only set on a combined "All Shops" report -- each shop's own slice of it. */
   by_store?: { store_id: string; store_name: string; transaction_count: number; gross_total: number }[];
+  /** Stock at landed cost at the end of the day. Only sent to admins (costs.view). */
+  closing_stock_value?: number;
+}
+
+/** One shelf count, summarised. Values are null unless the account may see costs. */
+export interface StockCountSummary {
+  id: string;
+  store_id: string;
+  store_name: string;
+  created_at: string;
+  user_name: string;
+  device_name: string | null;
+  blind: boolean;
+  note: string | null;
+  lines: number;
+  short_lines: number;
+  over_lines: number;
+  short_qty: number;
+  over_qty: number;
+  short_value: number | null;
+  over_value: number | null;
+}
+
+export interface StockCountDetail {
+  id: string;
+  store_id: string;
+  store_name: string;
+  created_at: string;
+  user_name: string;
+  device_name: string | null;
+  blind: boolean;
+  note: string | null;
+  items: {
+    product_id: string;
+    product_name: string;
+    expected: number;
+    counted: number;
+    /** counted − expected: negative = short. */
+    difference: number;
+    cost_price: number | null;
+    value: number | null;
+  }[];
+}
+
+/** A sale that took a counted product below zero (owner alert). */
+export interface OversoldAfterCount {
+  transaction_id: string | null;
+  receipt_number: string | null;
+  created_at: string;
+  store_name: string;
+  product_name: string;
+  quantity: number;
+  balance: number;
 }
 
 /**

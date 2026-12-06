@@ -11,6 +11,7 @@ beforeEach(async () => {
   // Order matters: children before parents, since some relations are Restrict.
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      stock_count_items, stock_counts,
       payments, transaction_items, transactions, stock_movements,
       receipt_counters, daily_reports, inventory, store_prices,
       transfer_items, transfers,

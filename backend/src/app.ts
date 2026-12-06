@@ -18,6 +18,7 @@ import { productsRouter } from './routes/products.js';
 import { inventoryRouter } from './routes/inventory.js';
 import { transactionsRouter } from './routes/transactions.js';
 import { analyticsRouter } from './routes/analytics.js';
+import { stockCountsRouter } from './routes/stockCounts.js';
 import { supplierInvoicesRouter, suppliersRouter } from './routes/suppliers.js';
 import { devicesRouter } from './routes/devices.js';
 import {
@@ -90,6 +91,7 @@ export function createApp() {
   app.use('/api/users', usersRouter);
   app.use('/api/devices', devicesRouter);
   app.use('/api/analytics', analyticsRouter);
+  app.use('/api/stock-counts', stockCountsRouter);
   app.use('/api/sync', syncRouter);
 
   app.use(notFoundHandler);

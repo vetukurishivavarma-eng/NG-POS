@@ -2,7 +2,7 @@
   "expo": {
     "name": "NG POS",
     "slug": "ng-pos-mobile",
-    "version": "1.28.11",
+    "version": "1.29.0",
     "scheme": "ngpos",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.mamamaxx.ngpos",
-      "versionCode": 44,
+      "versionCode": 45,
       "adaptiveIcon": {
         "backgroundColor": "#F2F8EA",
         "foregroundImage": "./assets/android-icon-foreground.png",

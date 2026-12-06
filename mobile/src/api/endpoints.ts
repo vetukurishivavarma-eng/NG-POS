@@ -60,6 +60,9 @@ import type {
   User,
   UserDraft,
   VersionCheck,
+  StockCountSummary,
+  StockCountDetail,
+  OversoldAfterCount,
 } from './types';
 
 export const auth = {
@@ -553,4 +556,15 @@ export const sync = {
         params: { store_id: storeId, ...(lastSync ? { last_sync: lastSync } : {}) },
       })
       .then((r) => r.data),
+};
+
+/** Shelf counts: what was physically found vs what the books said. */
+export const stockCounts = {
+  save: (body: { store_id: string; blind: boolean; note?: string; lines: { product_id: string; counted: number }[] }) =>
+    api.post<StockCountDetail>('/stock-counts', body).then((r) => r.data),
+  list: (params: { store_id?: string; from?: string; to?: string }) =>
+    api.get<StockCountSummary[]>('/stock-counts', { params }).then((r) => r.data),
+  get: (id: string) => api.get<StockCountDetail>(`/stock-counts/${id}`).then((r) => r.data),
+  oversold: (since: string) =>
+    api.get<OversoldAfterCount[]>('/stock-counts/oversold', { params: { since } }).then((r) => r.data),
 };

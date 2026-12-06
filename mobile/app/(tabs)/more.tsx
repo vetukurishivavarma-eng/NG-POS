@@ -178,6 +178,20 @@ export default function MoreScreen() {
                 />
                 <View style={styles.divider} />
                 <LinkRow
+                  icon="check-square"
+                  label="Stock Count"
+                  value="Enter what is on the shelf; see what should be"
+                  onPress={() => router.push('/stock-count')}
+                />
+                <View style={styles.divider} />
+                <LinkRow
+                  icon="alert-triangle"
+                  label="Count Differences"
+                  value="Short and over, per shop and count date"
+                  onPress={() => router.push('/stock-counts')}
+                />
+                <View style={styles.divider} />
+                <LinkRow
                   icon="activity"
                   label="Stock Movements"
                   value="Every change and who made it"

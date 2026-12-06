@@ -7,7 +7,9 @@ import { assertStoreAccess, authenticate, currentUser, requireCapability } from 
 import { serializeTransaction } from '../lib/serialize.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { nextAuditAction } from '../lib/auditContext.js';
-import { dateKeyIn } from '../lib/time.js';
+import { dateKeyIn, dayRangeIn } from '../lib/time.js';
+import { Prisma } from '@prisma/client';
+import { mayViewCosts } from '../lib/capabilities.js';
 import { env } from '../env.js';
 import { correctSale, createSale } from '../services/sales.js';
 import {
@@ -497,14 +499,46 @@ transactionsRouter.get(
         },
         select: { id: true, name: true },
       });
-      res.json(await computeAllStoresDailyFigures(stores, date));
+      const all = await computeAllStoresDailyFigures(stores, date);
+      res.json(
+        (await mayViewCosts(user))
+          ? { ...all, closing_stock_value: await closingStockValue(stores.map((s) => s.id), date) }
+          : all
+      );
       return;
     }
 
     await assertStoreAccess(user, q.store_id);
-    res.json(await readDailyReport(q.store_id, date));
+    const report = await readDailyReport(q.store_id, date);
+    res.json(
+      (await mayViewCosts(user))
+        ? { ...report, closing_stock_value: await closingStockValue([q.store_id], date) }
+        : report
+    );
   })
 );
+
+/**
+ * Stock at landed cost as it stood at the end of `date`: today's shelf minus
+ * every movement since that day closed. Admin-only (it is a cost figure).
+ * ponytail: today's cost price, not the cost on the day; and a bulk import that
+ * left no movement row (accepted 2026-09-20) is invisible to the rewind.
+ */
+async function closingStockValue(storeIds: string[], date: string): Promise<number> {
+  if (!storeIds.length) return 0;
+  const end = dayRangeIn(date, env.REPORT_TIMEZONE).end;
+  const [row] = await prisma.$queryRaw<{ value: number }[]>`
+    SELECT COALESCE(SUM(GREATEST(i.quantity - COALESCE(m.after_qty, 0), 0) * p.cost_price), 0)::float8 AS value
+    FROM inventory i
+    JOIN products p ON p.id = i.product_id AND p.is_active
+    LEFT JOIN (
+      SELECT store_id, product_id, SUM(quantity) AS after_qty FROM stock_movements
+      WHERE created_at >= ${end} AND store_id IN (${Prisma.join(storeIds)})
+      GROUP BY store_id, product_id
+    ) m ON m.store_id = i.store_id AND m.product_id = i.product_id
+    WHERE i.store_id IN (${Prisma.join(storeIds)})`;
+  return Math.round((row?.value ?? 0) * 100) / 100;
+}
 
 /** The last N sealed days for a store — the month-end view for a manager. */
 transactionsRouter.get(

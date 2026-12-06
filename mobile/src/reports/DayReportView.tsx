@@ -124,6 +124,7 @@ export default function DayReportView({
           `Refunds: ${figures.refund_total}`,
           `Cash: ${m.cash}  Card: ${m.card}  Mobile: ${m.mobile}`,
           ...(figures.by_store ?? []).map((b) => `${b.store_name}: ${b.transaction_count} sales, ${b.gross_total}`),
+          ...(figures.closing_stock_value != null ? [`Closing stock value (at cost): ${figures.closing_stock_value}`] : []),
         ],
         columns: [{ label: 'Product' }, { label: 'Qty' }, { label: 'Total' }],
         rows: productLines.map((p) => [p.name, String(p.quantity), formatKwacha(p.total)]),
@@ -258,6 +259,12 @@ export default function DayReportView({
               />
               <View style={styles.divider} />
               <Row icon="award" label="Net" value={formatKwacha(figures.gross_total)} strong />
+              {figures.closing_stock_value != null ? (
+                <>
+                  <View style={styles.divider} />
+                  <Row icon="package" label="Closing stock value (at cost)" value={formatKwacha(figures.closing_stock_value)} />
+                </>
+              ) : null}
             </View>
           </View>
 
