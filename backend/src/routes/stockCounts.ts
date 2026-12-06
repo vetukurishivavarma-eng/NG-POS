@@ -47,10 +47,15 @@ stockCountsRouter.post(
     if (ids.length !== body.lines.length) throw badRequest('A product is listed twice in this count.');
     const products = await prisma.product.findMany({
       where: { id: { in: ids }, organizationId: user.organizationId },
-      select: { id: true, name: true, costPrice: true },
+      select: { id: true, name: true, costPrice: true, sellingPrice: true },
     });
     if (products.length !== ids.length) throw notFound('A product in this count was not found.');
     const productBy = new Map(products.map((p) => [p.id, p]));
+    const shopPrices = await prisma.storePrice.findMany({
+      where: { storeId: body.store_id, productId: { in: ids } },
+      select: { productId: true, price: true },
+    });
+    const shopPriceBy = new Map(shopPrices.map((s) => [s.productId, s.price]));
 
     const count = await prisma.$transaction(
       async (tx) => {
@@ -79,6 +84,7 @@ stockCountsRouter.post(
                   expected: new Prisma.Decimal(before.get(p.id) ?? 0),
                   counted: new Prisma.Decimal(l.counted),
                   costPrice: p.costPrice,
+                  salePrice: shopPriceBy.get(p.id) ?? p.sellingPrice,
                 };
               }),
             },
@@ -162,6 +168,8 @@ stockCountsRouter.get(
         over_qty: number;
         short_value: number;
         over_value: number;
+        short_cost_value: number;
+        over_cost_value: number;
       }[]
     >`
       SELECT c.id, c.store_id, s.name AS store_name, c.created_at, c.user_name, c.device_name, c.blind, c.note,
@@ -170,8 +178,10 @@ stockCountsRouter.get(
              COUNT(*) FILTER (WHERE i.counted > i.expected)::int AS over_lines,
              COALESCE(SUM(GREATEST(i.expected - i.counted, 0)), 0)::float8 AS short_qty,
              COALESCE(SUM(GREATEST(i.counted - i.expected, 0)), 0)::float8 AS over_qty,
-             COALESCE(SUM(GREATEST(i.expected - i.counted, 0) * i.cost_price), 0)::float8 AS short_value,
-             COALESCE(SUM(GREATEST(i.counted - i.expected, 0) * i.cost_price), 0)::float8 AS over_value
+             COALESCE(SUM(GREATEST(i.expected - i.counted, 0) * i.sale_price), 0)::float8 AS short_value,
+             COALESCE(SUM(GREATEST(i.counted - i.expected, 0) * i.sale_price), 0)::float8 AS over_value,
+             COALESCE(SUM(GREATEST(i.expected - i.counted, 0) * i.cost_price), 0)::float8 AS short_cost_value,
+             COALESCE(SUM(GREATEST(i.counted - i.expected, 0) * i.cost_price), 0)::float8 AS over_cost_value
       FROM stock_counts c
       JOIN stores s ON s.id = c.store_id
       LEFT JOIN stock_count_items i ON i.count_id = c.id
@@ -182,7 +192,7 @@ stockCountsRouter.get(
 
     res.json(
       rows.map((r) =>
-        showCosts ? r : { ...r, short_qty: null, over_qty: null, short_value: null, over_value: null }
+        showCosts ? r : { ...r, short_qty: null, over_qty: null, short_value: null, over_value: null, short_cost_value: null, over_cost_value: null }
       )
     );
   })
@@ -301,7 +311,7 @@ async function countDetail(id: string, organizationId: string, showCosts: boolea
       // Staff: no book figures at all, or the next count could be copied.
       if (!showCosts) {
         return { ...line, since: null, opening: null, received: null, sold: null, sent: null, adjusted: null,
-          expected: null, difference: null, cost_price: null, value: null };
+          expected: null, difference: null, cost_price: null, sale_price: null, value: null, cost_value: null };
       }
       return {
         ...line,
@@ -314,7 +324,10 @@ async function countDetail(id: string, organizationId: string, showCosts: boolea
         expected: num(i.expected),
         difference,
         cost_price: num(i.costPrice),
-        value: Math.round(difference * num(i.costPrice) * 100) / 100,
+        sale_price: num(i.salePrice),
+        /** Difference at sale price (what the client holds staff to). */
+        value: Math.round(difference * num(i.salePrice) * 100) / 100,
+        cost_value: Math.round(difference * num(i.costPrice) * 100) / 100,
       };
     }),
   };

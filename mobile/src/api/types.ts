@@ -187,8 +187,9 @@ export interface DailyReport {
   top_items?: { name: string; quantity: number; total: number }[];
   /** Only set on a combined "All Shops" report -- each shop's own slice of it. */
   by_store?: { store_id: string; store_name: string; transaction_count: number; gross_total: number }[];
-  /** Stock at landed cost at the end of the day. Only sent to admins (costs.view). */
+  /** Stock at landed cost / at shop sale price at the end of the day. Only sent to admins (costs.view). */
   closing_stock_value?: number;
+  closing_stock_sale_value?: number;
 }
 
 /** One shelf count, summarised. Values are null unless the account may see costs. */
@@ -207,8 +208,11 @@ export interface StockCountSummary {
   /** null for staff: no book figures, so counts stay honest. */
   short_qty: number | null;
   over_qty: number | null;
+  /** At sale price (what staff are held to); *_cost_value at landed cost. */
   short_value: number | null;
   over_value: number | null;
+  short_cost_value: number | null;
+  over_cost_value: number | null;
 }
 
 export interface StockCountDetail {
@@ -238,6 +242,9 @@ export interface StockCountDetail {
     /** counted − expected: negative = short. */
     difference: number | null;
     cost_price: number | null;
+    sale_price: number | null;
+    /** difference at sale price; cost_value at landed cost. */
+    cost_value: number | null;
     value: number | null;
   }[];
 }

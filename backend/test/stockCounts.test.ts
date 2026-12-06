@@ -38,7 +38,7 @@ describe('stock counts', () => {
     expect(byName[a!.name]).toMatchObject({ expected: null, opening: null, sold: null, difference: null, counted: 90, matched: false, value: null });
     expect(byName[b!.name]).toMatchObject({ matched: true, expected: null });
     const adminView = await request(app).get(`/api/stock-counts/${saved.body.id}`).set('Authorization', as('admin'));
-    expect(adminView.body.items.find((i: { product_id: string }) => i.product_id === a!.id)).toMatchObject({ expected: 100, difference: -10, value: -425 });
+    expect(adminView.body.items.find((i: { product_id: string }) => i.product_id === a!.id)).toMatchObject({ expected: 100, difference: -10, value: -850, cost_value: -425 });
     expect(await stockOf(world.storeId, a!.id)).toBe(90);
     expect(await stockOf(world.storeId, c!.id)).toBe(105);
 
@@ -46,7 +46,7 @@ describe('stock counts', () => {
     expect(staffList.body[0]).toMatchObject({ short_lines: 1, over_lines: 1, short_qty: null, over_qty: null, short_value: null });
 
     const adminList = await request(app).get('/api/stock-counts').set('Authorization', as('admin'));
-    expect(adminList.body[0]).toMatchObject({ short_value: 425, over_value: 2375, blind: true });
+    expect(adminList.body[0]).toMatchObject({ short_value: 850, over_value: 4750, short_cost_value: 425, over_cost_value: 2375, blind: true });
 
     // Sell 95 of A when the count left 90: the owner is told.
     const sale = await request(app)
@@ -69,8 +69,10 @@ describe('stock counts', () => {
     // Closing stock value on the day report: admin only; a negative shelf counts as nothing.
     const adminDay = await request(app).get('/api/transactions/reports/daily').query({ store_id: world.storeId }).set('Authorization', as('admin'));
     expect(adminDay.body.closing_stock_value).toBe(100 * 87.5 + 105 * 475);
+    expect(adminDay.body.closing_stock_sale_value).toBe(100 * 175 + 105 * 950);
     const staffDay = await request(app).get('/api/transactions/reports/daily').query({ store_id: world.storeId }).set('Authorization', as('cashier'));
     expect(staffDay.body.closing_stock_value).toBeUndefined();
+    expect(staffDay.body.closing_stock_sale_value).toBeUndefined();
 
     // Next count: the line explains itself — opening (last count) + received - sold = expected.
     const since2 = new Date(Date.now() - 1).toISOString();

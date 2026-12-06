@@ -502,7 +502,7 @@ transactionsRouter.get(
       const all = await computeAllStoresDailyFigures(stores, date);
       res.json(
         (await mayViewCosts(user))
-          ? { ...all, closing_stock_value: await closingStockValue(stores.map((s) => s.id), date) }
+          ? { ...all, ...(await closingStockValue(stores.map((s) => s.id), date)) }
           : all
       );
       return;
@@ -512,7 +512,7 @@ transactionsRouter.get(
     const report = await readDailyReport(q.store_id, date);
     res.json(
       (await mayViewCosts(user))
-        ? { ...report, closing_stock_value: await closingStockValue([q.store_id], date) }
+        ? { ...report, ...(await closingStockValue([q.store_id], date)) }
         : report
     );
   })
@@ -524,20 +524,27 @@ transactionsRouter.get(
  * ponytail: today's cost price, not the cost on the day; and a bulk import that
  * left no movement row (accepted 2026-09-20) is invisible to the rewind.
  */
-async function closingStockValue(storeIds: string[], date: string): Promise<number> {
-  if (!storeIds.length) return 0;
+async function closingStockValue(
+  storeIds: string[],
+  date: string
+): Promise<{ closing_stock_value: number; closing_stock_sale_value: number }> {
+  if (!storeIds.length) return { closing_stock_value: 0, closing_stock_sale_value: 0 };
   const end = dayRangeIn(date, env.REPORT_TIMEZONE).end;
-  const [row] = await prisma.$queryRaw<{ value: number }[]>`
-    SELECT COALESCE(SUM(GREATEST(i.quantity - COALESCE(m.after_qty, 0), 0) * p.cost_price), 0)::float8 AS value
+  // ponytail: valued at today's cost/sale price, not the price on that day.
+  const [row] = await prisma.$queryRaw<{ value: number; sale_value: number }[]>`
+    SELECT COALESCE(SUM(GREATEST(i.quantity - COALESCE(m.after_qty, 0), 0) * p.cost_price), 0)::float8 AS value,
+           COALESCE(SUM(GREATEST(i.quantity - COALESCE(m.after_qty, 0), 0) * COALESCE(sp.price, p.selling_price)), 0)::float8 AS sale_value
     FROM inventory i
     JOIN products p ON p.id = i.product_id AND p.is_active
+    LEFT JOIN store_prices sp ON sp.store_id = i.store_id AND sp.product_id = i.product_id
     LEFT JOIN (
       SELECT store_id, product_id, SUM(quantity) AS after_qty FROM stock_movements
       WHERE created_at >= ${end} AND store_id IN (${Prisma.join(storeIds)})
       GROUP BY store_id, product_id
     ) m ON m.store_id = i.store_id AND m.product_id = i.product_id
     WHERE i.store_id IN (${Prisma.join(storeIds)})`;
-  return Math.round((row?.value ?? 0) * 100) / 100;
+  const r2 = (n: number | undefined) => Math.round((n ?? 0) * 100) / 100;
+  return { closing_stock_value: r2(row?.value), closing_stock_sale_value: r2(row?.sale_value) };
 }
 
 /** The last N sealed days for a store — the month-end view for a manager. */

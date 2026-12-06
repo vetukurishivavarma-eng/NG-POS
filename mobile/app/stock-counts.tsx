@@ -75,11 +75,11 @@ function CountCard({ count: c, open, onToggle }: { count: StockCountSummary; ope
           <>
             <Text style={[styles.line, { color: c.short_lines ? colors.danger : colors.textMuted }]}>
               Short: {c.short_lines} lines, {q3(c.short_qty)} units
-              {showCosts && c.short_value != null ? ` · ${formatKwacha(c.short_value)}` : ''}
+              {showCosts && c.short_value != null ? ` · sale ${formatKwacha(c.short_value)} · cost ${formatKwacha(c.short_cost_value ?? 0)}` : ''}
             </Text>
             <Text style={[styles.line, { color: c.over_lines ? colors.success : colors.textMuted }]}>
               Over: {c.over_lines} lines, {q3(c.over_qty ?? 0)} units
-              {showCosts && c.over_value != null ? ` · ${formatKwacha(c.over_value)}` : ''}
+              {showCosts && c.over_value != null ? ` · sale ${formatKwacha(c.over_value)} · cost ${formatKwacha(c.over_cost_value ?? 0)}` : ''}
             </Text>
           </>
         )}
@@ -124,7 +124,7 @@ function CountLines({ id }: { id: string }) {
           {i.difference !== 0 ? (
             <Text style={[styles.line, { color: i.difference < 0 ? colors.danger : colors.success }]}>
               {i.difference < 0 ? `${q3(-i.difference)} short` : `${q3(i.difference)} over`}
-              {showCosts && i.value != null ? ` · ${formatKwacha(Math.abs(i.value))}` : ''}
+              {showCosts && i.value != null ? ` · sale ${formatKwacha(Math.abs(i.value))} · cost ${formatKwacha(Math.abs(i.cost_value ?? 0))}` : ''}
             </Text>
           ) : null}
           </>
@@ -141,11 +141,13 @@ function CountLines({ id }: { id: string }) {
 
 function exportCount(format: 'pdf' | 'csv', d: StockCountDetail, showCosts: boolean) {
   const cols = showCosts
-    ? ['Product', 'Opening', 'Received', 'Sold', 'Sent', 'Adjusted', 'Should be', 'Counted', 'Difference', 'Value']
+    ? ['Product', 'Opening', 'Received', 'Sold', 'Sent', 'Adjusted', 'Should be', 'Counted', 'Difference', 'Sale value', 'Cost value']
     : ['Product', 'Counted', 'Matches'];
   const n = (v: number | null) => q3(v ?? 0);
   const short = d.items.reduce((n, i) => n + Math.min(i.value ?? 0, 0), 0);
   const over = d.items.reduce((n, i) => n + Math.max(i.value ?? 0, 0), 0);
+  const shortCost = d.items.reduce((n, i) => n + Math.min(i.cost_value ?? 0, 0), 0);
+  const overCost = d.items.reduce((n, i) => n + Math.max(i.cost_value ?? 0, 0), 0);
   return shareStatement(
     format,
     {
@@ -154,13 +156,16 @@ function exportCount(format: 'pdf' | 'csv', d: StockCountDetail, showCosts: bool
       meta: [
         `Counted by ${d.user_name}${d.device_name ? ` on ${d.device_name}` : ''}`,
         d.blind ? 'Independent count' : 'Shop count',
-        ...(showCosts ? [`Short: ${formatKwacha(-short)}  Over: ${formatKwacha(over)}`] : []),
+        ...(showCosts
+          ? [`Short at sale: ${formatKwacha(-short)}  Over at sale: ${formatKwacha(over)}`,
+             `Short at cost: ${formatKwacha(-shortCost)}  Over at cost: ${formatKwacha(overCost)}`]
+          : []),
       ],
       columns: cols.map((label) => ({ label })),
       rows: d.items.map((i) =>
         showCosts
           ? [i.product_name, n(i.opening), n(i.received), n(i.sold), n(i.sent), n(i.adjusted), n(i.expected),
-             q3(i.counted), n(i.difference), formatKwacha(i.value ?? 0)]
+             q3(i.counted), n(i.difference), formatKwacha(i.value ?? 0), formatKwacha(i.cost_value ?? 0)]
           : [i.product_name, q3(i.counted), i.matched ? 'Yes' : 'No']
       ),
       empty: 'Nothing counted.',
