@@ -65,7 +65,29 @@ export default function StockCountScreen() {
       void queryClient.invalidateQueries({ queryKey: ['catalogue', storeId] });
       void queryClient.invalidateQueries({ queryKey: ['stock-counts'] });
       setCounts({});
-      router.replace({ pathname: '/stock-counts', params: { open: saved.id } });
+      const off = saved.items.filter((i) => i.difference !== 0);
+      const go = () => router.replace({ pathname: '/stock-counts', params: { open: saved.id } });
+      if (!off.length) {
+        Alert.alert('Count saved', 'Every product matched opening + received − sold.', [{ text: 'OK', onPress: go }]);
+        return;
+      }
+      // The client's ask: tell the shop straight away that it does not add up
+      // (the owner is told too, by the mismatch alert on their phone).
+      const shown = off.slice(0, 6).map((i) =>
+        `• ${i.product_name}: should be ${i.expected}, counted ${i.counted} (${i.difference < 0 ? `${-i.difference} short` : `${i.difference} over`})`
+      );
+      Alert.alert(
+        `Closing stock does not match — ${off.length} product${off.length === 1 ? '' : 's'}`,
+        [
+          'Opening + received − sold does not equal what was counted:',
+          '',
+          ...shown,
+          ...(off.length > 6 ? [`…and ${off.length - 6} more`] : []),
+          '',
+          'The owner has been notified.',
+        ].join('\n'),
+        [{ text: 'See details', onPress: go }]
+      );
     } catch (err) {
       Alert.alert("Couldn't save the count", errorMessage(err));
     } finally {

@@ -4,7 +4,8 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 
-import { analytics, stores as storesApi } from '../src/api/endpoints';
+import { analytics, stores as storesApi, type DateRange } from '../src/api/endpoints';
+import { DateField } from '../src/ui/pickers';
 import { errorMessage } from '../src/api/client';
 import { PERIOD_LABELS } from '../src/api/types';
 import { belowCostHref, productDetailHref } from '../src/nav/productLinks';
@@ -89,6 +90,13 @@ export default function AnalyticsScreen() {
   const layout = useLayout();
 
   const [period, setPeriod] = useState<AnalyticsPeriod>('monthly');
+  // Custom dates (client 2026-12-06) override the period for every figure except
+  // the trend chart, which keeps its own day window.
+  const [custom, setCustom] = useState(false);
+  const [from, setFrom] = useState(() => isoDay(new Date()).slice(0, 8) + '01');
+  const [to, setTo] = useState(() => isoDay(new Date()));
+  const range: DateRange | undefined = custom && from <= to ? { from, to } : undefined;
+  const periodLabel = range ? `${from} to ${to}` : PERIOD_LABELS[period];
   // Opens on the till's own shop, because that is whose figures the person
   // holding the device is nearly always after.
   const [scope, setScope] = useState<string>(store?.id ?? ALL_SHOPS);
@@ -132,13 +140,13 @@ export default function AnalyticsScreen() {
   );
 
   const margin = useQuery({
-    queryKey: ['analytics', 'margin-summary', storeId, period],
-    queryFn: () => analytics.marginSummary(storeId, period),
+    queryKey: ['analytics', 'margin-summary', storeId, period, range],
+    queryFn: () => analytics.marginSummary(storeId, period, range),
   });
 
   const summary = useQuery({
-    queryKey: ['analytics', 'sales-summary', storeId, period],
-    queryFn: () => analytics.salesSummary(storeId, period),
+    queryKey: ['analytics', 'sales-summary', storeId, period, range],
+    queryFn: () => analytics.salesSummary(storeId, period, range),
   });
 
   const trend = useQuery({
@@ -147,20 +155,20 @@ export default function AnalyticsScreen() {
   });
 
   const profit = useQuery({
-    queryKey: ['analytics', 'profit-per-product', storeId, period],
-    queryFn: () => analytics.profitPerProduct(storeId, period),
+    queryKey: ['analytics', 'profit-per-product', storeId, period, range],
+    queryFn: () => analytics.profitPerProduct(storeId, period, range),
   });
 
   // Branch endpoints are org-wide by design; keying them on a store id would
   // fragment the cache for identical responses.
   const branchSales = useQuery({
-    queryKey: ['analytics', 'sales-per-branch', null, period],
-    queryFn: () => analytics.salesPerBranch(period),
+    queryKey: ['analytics', 'sales-per-branch', null, period, range],
+    queryFn: () => analytics.salesPerBranch(period, range),
   });
 
   const branchProfit = useQuery({
-    queryKey: ['analytics', 'profit-per-branch', null, period],
-    queryFn: () => analytics.profitPerBranch(period),
+    queryKey: ['analytics', 'profit-per-branch', null, period, range],
+    queryFn: () => analytics.profitPerBranch(period, range),
   });
 
   const branches = useMemo(
@@ -224,7 +232,7 @@ export default function AnalyticsScreen() {
       {
         title: 'Product by product',
         subject: scopeLabel,
-        meta: [PERIOD_LABELS[period]],
+        meta: [periodLabel],
         columns: ['Product', 'Brand', 'Qty', 'Sales', 'Cost', 'Tax', 'Profit', 'Qty below cost', 'Below-cost loss'].map((label) => ({ label })),
         rows: rows.map((r) => [
           r.product_name, r.brand ?? '', String(r.quantity), formatKwacha(r.sales), formatKwacha(r.cost), formatKwacha(r.tax),
@@ -242,7 +250,7 @@ export default function AnalyticsScreen() {
       {
         title: 'Branches',
         subject: 'All branches',
-        meta: [PERIOD_LABELS[period]],
+        meta: [periodLabel],
         columns: ['Branch', 'Transactions', 'Sales', 'Profit'].map((label) => ({ label })),
         rows: branches.map((b) => [b.branch, String(b.transactions), formatKwacha(b.sales), formatKwacha(b.profit)]),
         totals: ['Total', String(branches.reduce((n, b) => n + b.transactions, 0)), formatKwacha(branches.reduce((n, b) => n + b.sales, 0)), formatKwacha(branches.reduce((n, b) => n + b.profit, 0))],
@@ -283,7 +291,21 @@ export default function AnalyticsScreen() {
         }
       >
         <Card style={{ gap: spacing.md }}>
-          <Select label="Period" value={period} options={PERIOD_OPTIONS} onChange={setPeriod} />
+          <Select
+            label="Period"
+            value={custom ? 'custom' : period}
+            options={[...PERIOD_OPTIONS, { value: 'custom', label: 'Custom dates' }]}
+            onChange={(v) => {
+              setCustom(v === 'custom');
+              if (v !== 'custom') setPeriod(v as AnalyticsPeriod);
+            }}
+          />
+          {custom ? (
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <DateField label="From" value={from} max={to} onChange={setFrom} />
+              <DateField label="To" value={to} max={isoDay(new Date())} onChange={setTo} />
+            </View>
+          ) : null}
           <Select
             label="Shop"
             value={effectiveScope}
@@ -306,7 +328,7 @@ export default function AnalyticsScreen() {
             isEmpty={(m: MarginSummary) => m.selling_price === 0 && m.transactions === 0}
             emptyIcon="pie-chart"
             emptyTitle="Nothing sold yet"
-            emptyHint={`No sales recorded for ${PERIOD_LABELS[period].toLowerCase()}.`}
+            emptyHint={`No sales recorded for ${periodLabel.toLowerCase()}.`}
           >
             {() =>
               breakdown ? (
@@ -329,9 +351,9 @@ export default function AnalyticsScreen() {
             isEmpty={(s: SalesSummary) => s.transactions === 0 && s.total_sales === 0}
             emptyIcon="inbox"
             emptyTitle="Nothing sold yet"
-            emptyHint={`No sales recorded for ${PERIOD_LABELS[period].toLowerCase()}.`}
+            emptyHint={`No sales recorded for ${periodLabel.toLowerCase()}.`}
           >
-            {(s) => <SummaryBlock summary={s} period={period} />}
+            {(s) => <SummaryBlock summary={s} label={periodLabel} />}
           </Panel>
         </View>
 
@@ -362,9 +384,9 @@ export default function AnalyticsScreen() {
             isEmpty={(rows: ProfitPerProductRow[]) => rows.length === 0}
             emptyIcon="package"
             emptyTitle="No products sold"
-            emptyHint={`Nothing was sold ${PERIOD_LABELS[period].toLowerCase()}.`}
+            emptyHint={`Nothing was sold ${periodLabel.toLowerCase()}.`}
           >
-            {(rows) => <TopProducts rows={rows} metric={topMetric} period={period} storeId={storeId} />}
+            {(rows) => <TopProducts rows={rows} metric={topMetric} period={period} range={range} storeId={storeId} />}
           </Panel>
         </View>
 
@@ -380,7 +402,7 @@ export default function AnalyticsScreen() {
             emptyHint="Profit is worked out from the cost price captured at the time of sale."
           >
             {(rows) => (
-              <ProfitByProduct rows={rows} period={period} storeId={storeId} />
+              <ProfitByProduct rows={rows} period={period} range={range} storeId={storeId} />
             )}
           </Panel>
           <Text style={styles.footnote}>
@@ -409,7 +431,7 @@ export default function AnalyticsScreen() {
               <EmptyState
                 icon="home"
                 title="No branch activity"
-                hint={`No branch recorded a sale ${PERIOD_LABELS[period].toLowerCase()}.`}
+                hint={`No branch recorded a sale ${periodLabel.toLowerCase()}.`}
               />
             </Card>
           ) : (
@@ -430,14 +452,14 @@ export default function AnalyticsScreen() {
 
 /* ------------------------------------------------------------------- summary */
 
-function SummaryBlock({ summary, period }: { summary: SalesSummary; period: AnalyticsPeriod }) {
+function SummaryBlock({ summary, label }: { summary: SalesSummary; label: string }) {
   const total = splitAmount(summary.total_sales);
 
   return (
     <View style={{ gap: spacing.sm }}>
       <View style={styles.hero}>
         <View style={styles.heroGlow} />
-        <Text style={styles.heroLabel}>Total sales · {PERIOD_LABELS[period]}</Text>
+        <Text style={styles.heroLabel}>Total sales · {label}</Text>
         <Text style={styles.heroAmount}>
           {total.whole}
           <Text style={styles.heroDecimals}>{total.decimals}</Text>
@@ -572,11 +594,13 @@ function TopProducts({
   rows,
   metric,
   period,
+  range,
   storeId,
 }: {
   rows: ProfitPerProductRow[];
   metric: TopMetric;
   period: AnalyticsPeriod;
+  range?: DateRange;
   storeId: string | null;
 }) {
   const router = useRouter();
@@ -604,7 +628,7 @@ function TopProducts({
           negative={metric === 'profit' && row.profit < 0}
           onPress={() =>
             router.push(
-              productDetailHref({ product_id: row.product_id, name: row.product_name, store_id: storeId, period })
+              productDetailHref({ product_id: row.product_id, name: row.product_name, store_id: storeId, period, ...range })
             )
           }
         />
@@ -707,10 +731,12 @@ function MarginBlock({
 function ProfitByProduct({
   rows,
   period,
+  range,
   storeId,
 }: {
   rows: ProfitPerProductRow[];
   period: AnalyticsPeriod;
+  range?: DateRange;
   storeId: string | null;
 }) {
   const router = useRouter();
@@ -719,6 +745,7 @@ function ProfitByProduct({
     name: row.product_name,
     store_id: storeId,
     period,
+    ...range,
   });
   const sorted = [...rows].sort((a, b) => b.profit - a.profit);
   // Real below-cost sale lines only. A product whose net profit is negative just
@@ -738,7 +765,7 @@ function ProfitByProduct({
       {losses.length > 0 ? (
         <Pressable
           style={styles.alert}
-          onPress={() => router.push(belowCostHref({ store_id: storeId, period }))}
+          onPress={() => router.push(belowCostHref({ store_id: storeId, period, ...range }))}
         >
           <Icon name="alert-triangle" size={16} color={colors.danger} />
           <Text style={styles.alertText}>
@@ -1317,3 +1344,8 @@ const styles = StyleSheet.create({
   cellNum: { width: 82, textAlign: 'right' },
   cellPct: { width: 54, textAlign: 'right' },
 });
+
+/** Local YYYY-MM-DD. */
+function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}

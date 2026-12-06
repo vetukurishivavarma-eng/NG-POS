@@ -222,6 +222,14 @@ export interface StockCountDetail {
   items: {
     product_id: string;
     product_name: string;
+    /** Where the breakdown starts: the product's previous count here, or the 1st of the month. */
+    since: string | null;
+    /** opening + received − sold − sent + adjusted = expected. */
+    opening: number;
+    received: number;
+    sold: number;
+    sent: number;
+    adjusted: number;
     expected: number;
     counted: number;
     /** counted − expected: negative = short. */

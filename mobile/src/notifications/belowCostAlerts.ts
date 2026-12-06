@@ -13,6 +13,40 @@ const CHANNEL = 'below-cost';
 const EVERY_MS = 60_000;
 const OVERSOLD_SEEN_KEY = 'oversold_seen';
 const OVERSOLD_CHANNEL = 'oversold-after-count';
+const MISMATCH_SEEN_KEY = 'count_mismatch_seen';
+
+/** A shop posted closing stock that does not match opening + received − sold. */
+async function checkCountMismatch() {
+  const seen = await SecureStore.getItemAsync(MISMATCH_SEEN_KEY);
+  if (!seen) {
+    await SecureStore.setItemAsync(MISMATCH_SEEN_KEY, new Date().toISOString());
+    return;
+  }
+  const rows = await stockCounts.list({ since: seen });
+  if (!rows.length) return;
+  if (await ensureNotificationPermission()) {
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(OVERSOLD_CHANNEL, {
+        name: 'Stock count problems',
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    for (const c of rows.slice(0, 5)) {
+      const value = c.short_value != null ? ` (${formatKwacha(c.short_value)} short)` : '';
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: `Closing stock mismatch · ${c.store_name}`,
+          body: `${c.short_lines} short, ${c.over_lines} over${value} — counted by ${c.user_name}`,
+          data: { route: `/stock-counts?open=${c.id}` },
+          ...(Platform.OS === 'android' ? { channelId: OVERSOLD_CHANNEL } : {}),
+        },
+        trigger: null,
+      });
+    }
+  }
+  const newest = Math.max(...rows.map((r) => new Date(r.created_at).getTime()));
+  await SecureStore.setItemAsync(MISMATCH_SEEN_KEY, new Date(newest + 1).toISOString());
+}
 
 async function checkBelowCost() {
   const seen = await SecureStore.getItemAsync(SEEN_KEY);
@@ -102,6 +136,7 @@ export function useBelowCostAlerts() {
       // Independent: one failing (offline, server hiccup) never blocks the other.
       await checkBelowCost().catch(() => undefined);
       await checkOversold().catch(() => undefined);
+      await checkCountMismatch().catch(() => undefined);
       busy = false;
     };
 

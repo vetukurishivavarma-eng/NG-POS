@@ -215,7 +215,8 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  legend: { gap: spacing.xs, flex: 1, minWidth: 190 },
+  // 190 left the label ~10px on phones ("..." instead of Cost/Tax/Profit); 250 wraps it under the donut.
+  legend: { gap: spacing.xs, flex: 1, minWidth: 250 },
   legendRow: {
     flexDirection: 'row',
     alignItems: 'center',

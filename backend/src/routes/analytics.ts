@@ -274,11 +274,11 @@ analyticsRouter.get(
   requireCapability('costs.view'),
   asyncHandler(async (req, res) => {
     const q = z
-      .object({ store_id: z.string().uuid().optional(), period: periodSchema.default('monthly') })
+      .object({ store_id: z.string().uuid().optional(), period: periodSchema.default('monthly'), ...customRange })
       .parse(req.query);
 
     const user = currentUser(req);
-    const since = periodStart(q.period);
+    const { gte: since, lt: until } = windowOf(q);
 
     const rows = await prisma.$queryRaw<
       {
@@ -310,7 +310,7 @@ analyticsRouter.get(
       JOIN transactions t ON t.id = ti.transaction_id
       WHERE t.organization_id = ${user.organizationId}
         AND t.status <> 'voided'
-        AND t.created_at >= ${since}
+        AND t.created_at >= ${since} AND t.created_at < ${until}
         ${await rawScope(req, q.store_id)}
       GROUP BY ti.product_id, ti.product_name, ti.brand
       ORDER BY profit DESC
@@ -484,6 +484,17 @@ analyticsRouter.get(
 );
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** Optional custom dates (YYYY-MM-DD, shop timezone, both inclusive) that override `period`. */
+const customRange = { from: dateKey.optional(), to: dateKey.optional() };
+
+/** The period's window, or the custom dates when both are given. */
+function windowOf(q: { period: z.infer<typeof periodSchema>; from?: string; to?: string }): { gte: Date; lt: Date } {
+  if (q.from && q.to) {
+    return { gte: dayRangeIn(q.from, env.REPORT_TIMEZONE).start, lt: dayRangeIn(q.to, env.REPORT_TIMEZONE).end };
+  }
+  return { gte: periodStart(q.period), lt: new Date(Date.now() + 86400000) };
+}
 /** Either a named period (what the Analytics screen is showing) or explicit dates. */
 const rangeQuery = z.object({
   store_id: z.string().uuid().optional(),
@@ -606,7 +617,7 @@ analyticsRouter.get(
 analyticsRouter.get(
   '/sales-per-branch',
   asyncHandler(async (req, res) => {
-    const q = z.object({ period: periodSchema.default('monthly') }).parse(req.query);
+    const q = z.object({ period: periodSchema.default('monthly'), ...customRange }).parse(req.query);
     const user = currentUser(req);
 
     const rows = await prisma.transaction.groupBy({
@@ -614,7 +625,7 @@ analyticsRouter.get(
       where: {
         ...(await scope(req)),
         status: { not: 'voided' },
-        createdAt: { gte: periodStart(q.period) },
+        createdAt: windowOf(q),
       },
       _sum: { total: true },
       _count: true,
@@ -641,9 +652,9 @@ analyticsRouter.get(
   '/profit-per-branch',
   requireCapability('costs.view'),
   asyncHandler(async (req, res) => {
-    const q = z.object({ period: periodSchema.default('monthly') }).parse(req.query);
+    const q = z.object({ period: periodSchema.default('monthly'), ...customRange }).parse(req.query);
     const user = currentUser(req);
-    const since = periodStart(q.period);
+    const { gte: since, lt: until } = windowOf(q);
 
     const visible =
       user.role !== 'ORG_ADMIN' && user.assignedStores.length > 0
@@ -661,7 +672,7 @@ analyticsRouter.get(
              COALESCE(SUM(ti.line_total - ti.tax_amount - (ti.cost_price * ti.quantity)), 0)::float8 AS profit
       FROM stores s
       LEFT JOIN transactions t
-        ON t.store_id = s.id AND t.status <> 'voided' AND t.created_at >= ${since}
+        ON t.store_id = s.id AND t.status <> 'voided' AND t.created_at >= ${since} AND t.created_at < ${until}
       LEFT JOIN transaction_items ti ON ti.transaction_id = t.id
       WHERE s.organization_id = ${user.organizationId}
       ${visible}
@@ -696,12 +707,12 @@ analyticsRouter.get(
   requireCapability('costs.view'),
   asyncHandler(async (req, res) => {
     const q = z
-      .object({ store_id: z.string().uuid().optional(), period: periodSchema.default('monthly') })
+      .object({ store_id: z.string().uuid().optional(), period: periodSchema.default('monthly'), ...customRange })
       .parse(req.query);
 
     const user = currentUser(req);
     const filter = await rawScope(req, q.store_id);
-    const since = periodStart(q.period);
+    const { gte: since, lt: until } = windowOf(q);
 
     const rows = await prisma.$queryRaw<
       { selling: number; cost: number; tax: number; units: number; transactions: bigint }[]
@@ -715,7 +726,7 @@ analyticsRouter.get(
       JOIN transactions t ON t.id = ti.transaction_id
       WHERE t.organization_id = ${user.organizationId}
         AND t.status <> 'voided'
-        AND t.created_at >= ${since}
+        AND t.created_at >= ${since} AND t.created_at < ${until}
         ${filter}
     `;
 
@@ -750,14 +761,14 @@ analyticsRouter.get(
   '/sales-summary',
   asyncHandler(async (req, res) => {
     const q = z
-      .object({ store_id: z.string().uuid().optional(), period: periodSchema.default('monthly') })
+      .object({ store_id: z.string().uuid().optional(), period: periodSchema.default('monthly'), ...customRange })
       .parse(req.query);
 
     const agg = await prisma.transaction.aggregate({
       where: {
         ...(await scope(req, q.store_id)),
         status: { not: 'voided' },
-        createdAt: { gte: periodStart(q.period) },
+        createdAt: windowOf(q),
       },
       _sum: { total: true, taxAmount: true, discountAmount: true },
       _count: true,

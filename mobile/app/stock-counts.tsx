@@ -97,7 +97,15 @@ function CountLines({ id }: { id: string }) {
         <View key={i.product_id} style={styles.item}>
           <Text style={styles.itemName}>{i.product_name}</Text>
           <Text style={styles.meta}>
-            Should be {q3(i.expected)} · found {q3(i.counted)}
+            Opening {q3(i.opening)}
+            {i.since ? ` (${new Date(i.since).toLocaleDateString()})` : ''}
+            {i.received ? ` + received ${q3(i.received)}` : ''}
+            {i.sold ? ` − sold ${q3(i.sold)}` : ''}
+            {i.sent ? ` − sent ${q3(i.sent)}` : ''}
+            {i.adjusted ? ` ${i.adjusted < 0 ? '−' : '+'} adjusted ${q3(Math.abs(i.adjusted))}` : ''}
+          </Text>
+          <Text style={styles.meta}>
+            = should be {q3(i.expected)} · counted {q3(i.counted)}
           </Text>
           {i.difference !== 0 ? (
             <Text style={[styles.line, { color: i.difference < 0 ? colors.danger : colors.success }]}>
@@ -116,7 +124,7 @@ function CountLines({ id }: { id: string }) {
 }
 
 function exportCount(format: 'pdf' | 'csv', d: StockCountDetail, showCosts: boolean) {
-  const cols = ['Product', 'Should be', 'Found', 'Difference', ...(showCosts ? ['Value'] : [])];
+  const cols = ['Product', 'Opening', 'Received', 'Sold', 'Sent', 'Adjusted', 'Should be', 'Counted', 'Difference', ...(showCosts ? ['Value'] : [])];
   const short = d.items.reduce((n, i) => n + Math.min(i.value ?? 0, 0), 0);
   const over = d.items.reduce((n, i) => n + Math.max(i.value ?? 0, 0), 0);
   return shareStatement(
@@ -132,6 +140,11 @@ function exportCount(format: 'pdf' | 'csv', d: StockCountDetail, showCosts: bool
       columns: cols.map((label) => ({ label })),
       rows: d.items.map((i) => [
         i.product_name,
+        q3(i.opening),
+        q3(i.received),
+        q3(i.sold),
+        q3(i.sent),
+        q3(i.adjusted),
         q3(i.expected),
         q3(i.counted),
         q3(i.difference),

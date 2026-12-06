@@ -448,32 +448,32 @@ export const analytics = {
         params: { ...(storeId ? { store_id: storeId } : {}), from, to },
       })
       .then((r) => r.data),
-  profitPerProduct: (storeId: string | null, period: AnalyticsPeriod = 'monthly') =>
+  profitPerProduct: (storeId: string | null, period: AnalyticsPeriod = 'monthly', range?: DateRange) =>
     api
       .get<ProfitPerProductRow[]>('/analytics/profit-per-product', {
-        params: { ...(storeId ? { store_id: storeId } : {}), period },
+        params: { ...(storeId ? { store_id: storeId } : {}), period, ...range },
       })
       .then((r) => r.data),
   /** Org-wide by design: the backend ignores any store filter here. */
-  salesPerBranch: (period: AnalyticsPeriod = 'monthly') =>
+  salesPerBranch: (period: AnalyticsPeriod = 'monthly', range?: DateRange) =>
     api
-      .get<SalesPerBranchRow[]>('/analytics/sales-per-branch', { params: { period } })
+      .get<SalesPerBranchRow[]>('/analytics/sales-per-branch', { params: { period, ...range } })
       .then((r) => r.data),
-  profitPerBranch: (period: AnalyticsPeriod = 'monthly') =>
+  profitPerBranch: (period: AnalyticsPeriod = 'monthly', range?: DateRange) =>
     api
-      .get<ProfitPerBranchRow[]>('/analytics/profit-per-branch', { params: { period } })
+      .get<ProfitPerBranchRow[]>('/analytics/profit-per-branch', { params: { period, ...range } })
       .then((r) => r.data),
-  salesSummary: (storeId: string | null, period: AnalyticsPeriod = 'monthly') =>
+  salesSummary: (storeId: string | null, period: AnalyticsPeriod = 'monthly', range?: DateRange) =>
     api
       .get<SalesSummary>('/analytics/sales-summary', {
-        params: { ...(storeId ? { store_id: storeId } : {}), period },
+        params: { ...(storeId ? { store_id: storeId } : {}), period, ...range },
       })
       .then((r) => r.data),
   /** Cost of goods, VAT and gross profit — the three parts of the selling price. */
-  marginSummary: (storeId: string | null, period: AnalyticsPeriod = 'monthly') =>
+  marginSummary: (storeId: string | null, period: AnalyticsPeriod = 'monthly', range?: DateRange) =>
     api
       .get<MarginSummary>('/analytics/margin-summary', {
-        params: { ...(storeId ? { store_id: storeId } : {}), period },
+        params: { ...(storeId ? { store_id: storeId } : {}), period, ...range },
       })
       .then((r) => r.data),
 };
@@ -558,11 +558,14 @@ export const sync = {
       .then((r) => r.data),
 };
 
+/** Custom dates (YYYY-MM-DD, inclusive) that override an analytics period. */
+export type DateRange = { from: string; to: string };
+
 /** Shelf counts: what was physically found vs what the books said. */
 export const stockCounts = {
   save: (body: { store_id: string; blind: boolean; note?: string; lines: { product_id: string; counted: number }[] }) =>
     api.post<StockCountDetail>('/stock-counts', body).then((r) => r.data),
-  list: (params: { store_id?: string; from?: string; to?: string }) =>
+  list: (params: { store_id?: string; from?: string; to?: string; since?: string }) =>
     api.get<StockCountSummary[]>('/stock-counts', { params }).then((r) => r.data),
   get: (id: string) => api.get<StockCountDetail>(`/stock-counts/${id}`).then((r) => r.data),
   oversold: (since: string) =>

@@ -118,7 +118,13 @@ stockCountsRouter.get(
   '/',
   asyncHandler(async (req, res) => {
     const q = z
-      .object({ store_id: z.string().uuid().optional(), from: dateKey.optional(), to: dateKey.optional() })
+      .object({
+        store_id: z.string().uuid().optional(),
+        from: dateKey.optional(),
+        to: dateKey.optional(),
+        /** ISO time: only counts after it that did NOT match (the owner's mismatch alert). */
+        since: z.string().datetime().optional(),
+      })
       .parse(req.query);
     const user = currentUser(req);
     if (q.store_id) await assertStoreAccess(user, q.store_id);
@@ -131,6 +137,10 @@ stockCountsRouter.get(
         : Prisma.empty;
     const from = q.from ? Prisma.sql`AND c.created_at >= ${dayRangeIn(q.from, env.REPORT_TIMEZONE).start}` : Prisma.empty;
     const to = q.to ? Prisma.sql`AND c.created_at < ${dayRangeIn(q.to, env.REPORT_TIMEZONE).end}` : Prisma.empty;
+    const since = q.since
+      ? Prisma.sql`AND c.created_at > ${new Date(q.since)}
+          AND EXISTS (SELECT 1 FROM stock_count_items x WHERE x.count_id = c.id AND x.counted <> x.expected)`
+      : Prisma.empty;
 
     const rows = await prisma.$queryRaw<
       {
@@ -162,7 +172,7 @@ stockCountsRouter.get(
       FROM stock_counts c
       JOIN stores s ON s.id = c.store_id
       LEFT JOIN stock_count_items i ON i.count_id = c.id
-      WHERE s.organization_id = ${user.organizationId} ${scope} ${from} ${to}
+      WHERE s.organization_id = ${user.organizationId} ${scope} ${from} ${to} ${since}
       GROUP BY c.id, s.name
       ORDER BY c.created_at DESC
       LIMIT 500`;
@@ -227,6 +237,38 @@ async function countDetail(id: string, organizationId: string, showCosts: boolea
     include: { store: { select: { name: true } }, items: { orderBy: { productName: 'asc' } } },
   });
   if (!c) throw notFound('Stock count not found.');
+
+  // Where each line's expected figure came from, since the product's previous
+  // count at this shop (or the 1st of the month): opening + received - sold
+  // - sent + adjusted = expected. Count adjustments themselves are left out.
+  const tz = env.REPORT_TIMEZONE;
+  const flows = await prisma.$queryRaw<
+    { product_id: string; since: Date; received: number; sold: number; sent: number; adjusted: number }[]
+  >`
+    SELECT i.product_id, w.since,
+           COALESCE(SUM(m.quantity) FILTER (WHERE m.type IN ('purchase', 'transfer_in')), 0)::float8 AS received,
+           COALESCE(-SUM(m.quantity) FILTER (WHERE m.type IN ('sale', 'refund')), 0)::float8 AS sold,
+           COALESCE(-SUM(m.quantity) FILTER (WHERE m.type = 'transfer_out'), 0)::float8 AS sent,
+           COALESCE(SUM(m.quantity) FILTER (WHERE m.type = 'adjustment'), 0)::float8 AS adjusted
+    FROM stock_count_items i
+    JOIN stock_counts c ON c.id = i.count_id
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(
+        (SELECT c2.created_at FROM stock_counts c2 JOIN stock_count_items i2 ON i2.count_id = c2.id
+         WHERE c2.store_id = c.store_id AND i2.product_id = i.product_id AND c2.created_at < c.created_at
+         ORDER BY c2.created_at DESC LIMIT 1),
+        (date_trunc('month', (c.created_at AT TIME ZONE 'UTC') AT TIME ZONE ${tz}) AT TIME ZONE ${tz}) AT TIME ZONE 'UTC'
+      ) AS since
+    ) w
+    LEFT JOIN stock_movements m
+      ON m.store_id = c.store_id AND m.product_id = i.product_id
+     AND m.created_at > w.since AND m.created_at < c.created_at
+     AND (m.reference IS NULL OR m.reference NOT LIKE 'Stock count%')
+    WHERE c.id = ${c.id}
+    GROUP BY i.product_id, w.since`;
+  const flowBy = new Map(flows.map((f) => [f.product_id, f]));
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
   return {
     id: c.id,
     store_id: c.storeId,
@@ -237,10 +279,21 @@ async function countDetail(id: string, organizationId: string, showCosts: boolea
     blind: c.blind,
     note: c.note,
     items: c.items.map((i) => {
-      const difference = Math.round((num(i.counted) - num(i.expected)) * 1000) / 1000;
+      const difference = r3(num(i.counted) - num(i.expected));
+      const f = flowBy.get(i.productId);
+      const received = r3(f?.received ?? 0);
+      const sold = r3(f?.sold ?? 0);
+      const sent = r3(f?.sent ?? 0);
+      const adjusted = r3(f?.adjusted ?? 0);
       return {
         product_id: i.productId,
         product_name: i.productName,
+        since: f?.since ?? null,
+        opening: r3(num(i.expected) - received + sold + sent - adjusted),
+        received,
+        sold,
+        sent,
+        adjusted,
         expected: num(i.expected),
         counted: num(i.counted),
         difference,

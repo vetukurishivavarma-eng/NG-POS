@@ -67,6 +67,25 @@ describe('stock counts', () => {
     expect(adminDay.body.closing_stock_value).toBe(100 * 87.5 + 105 * 475);
     const staffDay = await request(app).get('/api/transactions/reports/daily').query({ store_id: world.storeId }).set('Authorization', as('cashier'));
     expect(staffDay.body.closing_stock_value).toBeUndefined();
+
+    // Next count: the line explains itself — opening (last count) + received - sold = expected.
+    const since2 = new Date(Date.now() - 1).toISOString();
+    const second = await request(app)
+      .post('/api/stock-counts')
+      .set('Authorization', as('cashier'))
+      .send({ store_id: world.storeId, lines: [{ product_id: a!.id, counted: 0 }] });
+    expect(second.status).toBe(201);
+    expect(second.body.items[0]).toMatchObject({ opening: 90, received: 0, sold: 95, expected: -5, counted: 0, difference: 5 });
+
+    // The owner's mismatch feed: only counts after `since` that did not match.
+    const mismatches = await request(app).get('/api/stock-counts').query({ since: since2 }).set('Authorization', as('admin'));
+    expect(mismatches.body.map((c: { id: string }) => c.id)).toEqual([second.body.id]);
+
+    // Analytics custom dates: today has the sale, a past range has nothing.
+    const today = await request(app).get('/api/analytics/sales-summary').query({ from: '2000-01-01', to: '2099-12-31' }).set('Authorization', as('admin'));
+    const past = await request(app).get('/api/analytics/sales-summary').query({ from: '2000-01-01', to: '2000-01-31' }).set('Authorization', as('admin'));
+    expect(today.body.transactions).toBe(1);
+    expect(past.body.transactions).toBe(0);
   });
 
   it('refuses a product listed twice', async () => {
