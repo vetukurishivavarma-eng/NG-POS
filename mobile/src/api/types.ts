@@ -204,8 +204,9 @@ export interface StockCountSummary {
   lines: number;
   short_lines: number;
   over_lines: number;
-  short_qty: number;
-  over_qty: number;
+  /** null for staff: no book figures, so counts stay honest. */
+  short_qty: number | null;
+  over_qty: number | null;
   short_value: number | null;
   over_value: number | null;
 }
@@ -224,16 +225,18 @@ export interface StockCountDetail {
     product_name: string;
     /** Where the breakdown starts: the product's previous count here, or the 1st of the month. */
     since: string | null;
+    /** Book figures below are null for staff (no costs.view): blind counting. */
     /** opening + received − sold − sent + adjusted = expected. */
-    opening: number;
-    received: number;
-    sold: number;
-    sent: number;
-    adjusted: number;
-    expected: number;
+    opening: number | null;
+    received: number | null;
+    sold: number | null;
+    sent: number | null;
+    adjusted: number | null;
+    expected: number | null;
     counted: number;
+    matched: boolean;
     /** counted − expected: negative = short. */
-    difference: number;
+    difference: number | null;
     cost_price: number | null;
     value: number | null;
   }[];

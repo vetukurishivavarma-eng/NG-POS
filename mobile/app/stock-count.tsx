@@ -18,18 +18,21 @@ import { Button, EmptyState, Icon, Loading, Toggle } from '../src/ui/components'
  * Shelf count (client request 2026-12-06). Type what is physically on the shelf
  * for the products you counted; untouched products are left as they are. Saving
  * sets the shop's stock to the counts and keeps "should be vs found" for the
- * Count Differences report. "Independent count" hides the expected figures so
- * the counter cannot copy them; month-end shop counts show them.
+ * Count Differences report. Staff never see the system stock (client
+ * 2026-12-06: keep the count honest); admins can choose "Independent count"
+ * to hide it on their own phone too.
  */
 export default function StockCountScreen() {
   const store = useStoreSelection((s) => s.selected);
   const canCount = useCan('stock.adjust');
+  const seesSystem = useCan('costs.view');
   const layout = useLayout();
   const queryClient = useQueryClient();
   const storeId = store?.id ?? null;
   const catalogue = useCatalogue(storeId);
 
-  const [blind, setBlind] = useState(false);
+  const [blindChoice, setBlind] = useState(false);
+  const blind = blindChoice || !seesSystem;
   const [search, setSearch] = useState('');
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -65,7 +68,7 @@ export default function StockCountScreen() {
       void queryClient.invalidateQueries({ queryKey: ['catalogue', storeId] });
       void queryClient.invalidateQueries({ queryKey: ['stock-counts'] });
       setCounts({});
-      const off = saved.items.filter((i) => i.difference !== 0);
+      const off = saved.items.filter((i) => !i.matched);
       const go = () => router.replace({ pathname: '/stock-counts', params: { open: saved.id } });
       if (!off.length) {
         Alert.alert('Count saved', 'Every product matched opening + received − sold.', [{ text: 'OK', onPress: go }]);
@@ -73,13 +76,16 @@ export default function StockCountScreen() {
       }
       // The client's ask: tell the shop straight away that it does not add up
       // (the owner is told too, by the mismatch alert on their phone).
+      // Staff get names only — no book figure to copy on a recount.
       const shown = off.slice(0, 6).map((i) =>
-        `• ${i.product_name}: should be ${i.expected}, counted ${i.counted} (${i.difference < 0 ? `${-i.difference} short` : `${i.difference} over`})`
+        i.expected == null || i.difference == null
+          ? `• ${i.product_name}: counted ${i.counted}`
+          : `• ${i.product_name}: should be ${i.expected}, counted ${i.counted} (${i.difference < 0 ? `${-i.difference} short` : `${i.difference} over`})`
       );
       Alert.alert(
         `Closing stock does not match — ${off.length} product${off.length === 1 ? '' : 's'}`,
         [
-          'Opening + received − sold does not equal what was counted:',
+          'These do not match opening + received − sold:',
           '',
           ...shown,
           ...(off.length > 6 ? [`…and ${off.length - 6} more`] : []),
@@ -114,12 +120,16 @@ export default function StockCountScreen() {
     <SafeAreaView style={styles.safe} edges={['bottom']}>
       <View style={{ paddingHorizontal: layout.gutter, paddingTop: spacing.md, gap: spacing.sm }}>
         <Text style={styles.title}>Counting {store.name}</Text>
-        <Toggle
-          label="Independent count"
-          hint="Hides what the system expects, so the count is honest."
-          value={blind}
-          onChange={setBlind}
-        />
+        {seesSystem ? (
+          <Toggle
+            label="Independent count"
+            hint="Hides what the system expects, so the count is honest."
+            value={blindChoice}
+            onChange={setBlind}
+          />
+        ) : (
+          <Text style={styles.expected}>Count what is on the shelf. The system figure is hidden.</Text>
+        )}
         <View style={styles.searchBox}>
           <Icon name="search" size={16} color={colors.textFaint} />
           <TextInput

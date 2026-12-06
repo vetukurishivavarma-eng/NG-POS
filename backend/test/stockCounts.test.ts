@@ -34,12 +34,16 @@ describe('stock counts', () => {
       });
     expect(saved.status).toBe(201);
     const byName = Object.fromEntries(saved.body.items.map((i: { product_name: string }) => [i.product_name, i]));
-    expect(byName[a!.name]).toMatchObject({ expected: 100, counted: 90, difference: -10, value: null });
+    // Staff never see the book figure (honest counts): only that it did not match.
+    expect(byName[a!.name]).toMatchObject({ expected: null, opening: null, sold: null, difference: null, counted: 90, matched: false, value: null });
+    expect(byName[b!.name]).toMatchObject({ matched: true, expected: null });
+    const adminView = await request(app).get(`/api/stock-counts/${saved.body.id}`).set('Authorization', as('admin'));
+    expect(adminView.body.items.find((i: { product_id: string }) => i.product_id === a!.id)).toMatchObject({ expected: 100, difference: -10, value: -425 });
     expect(await stockOf(world.storeId, a!.id)).toBe(90);
     expect(await stockOf(world.storeId, c!.id)).toBe(105);
 
     const staffList = await request(app).get('/api/stock-counts').set('Authorization', as('cashier'));
-    expect(staffList.body[0]).toMatchObject({ short_lines: 1, over_lines: 1, short_qty: 10, short_value: null });
+    expect(staffList.body[0]).toMatchObject({ short_lines: 1, over_lines: 1, short_qty: null, over_qty: null, short_value: null });
 
     const adminList = await request(app).get('/api/stock-counts').set('Authorization', as('admin'));
     expect(adminList.body[0]).toMatchObject({ short_value: 425, over_value: 2375, blind: true });
@@ -75,7 +79,9 @@ describe('stock counts', () => {
       .set('Authorization', as('cashier'))
       .send({ store_id: world.storeId, lines: [{ product_id: a!.id, counted: 0 }] });
     expect(second.status).toBe(201);
-    expect(second.body.items[0]).toMatchObject({ opening: 90, received: 0, sold: 95, expected: -5, counted: 0, difference: 5 });
+    expect(second.body.blind).toBe(true); // staff counts are always blind
+    const secondAdmin = await request(app).get(`/api/stock-counts/${second.body.id}`).set('Authorization', as('admin'));
+    expect(secondAdmin.body.items[0]).toMatchObject({ opening: 90, received: 0, sold: 95, expected: -5, counted: 0, difference: 5 });
 
     // The owner's mismatch feed: only counts after `since` that did not match.
     const mismatches = await request(app).get('/api/stock-counts').query({ since: since2 }).set('Authorization', as('admin'));

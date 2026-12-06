@@ -15,7 +15,9 @@ import { dayRangeIn } from '../lib/time.js';
  * Shelf counts (client request 2026-12-06): an independent counter, or the shop
  * itself at month-end, enters what is physically there. The app keeps what the
  * books said at that moment beside it, sets stock to the count, and reports the
- * differences. Quantities for everyone; kwacha values only with `costs.view`.
+ * differences. Only `costs.view` (admins) sees what the books said and the
+ * kwacha values; staff learn only WHICH lines did not match, so their count
+ * stays honest (client 2026-12-06).
  */
 export const stockCountsRouter = Router();
 stockCountsRouter.use(authenticate);
@@ -39,6 +41,7 @@ stockCountsRouter.post(
     const body = countBody.parse(req.body);
     const user = currentUser(req);
     await assertStoreAccess(user, body.store_id);
+    const showSystem = await mayViewCosts(user);
 
     const ids = [...new Set(body.lines.map((l) => l.product_id))];
     if (ids.length !== body.lines.length) throw badRequest('A product is listed twice in this count.');
@@ -65,7 +68,7 @@ stockCountsRouter.post(
             userId: user.id,
             userName: user.fullName || user.email,
             deviceName: req.session?.deviceName ?? null,
-            blind: body.blind,
+            blind: body.blind || !showSystem,
             note: body.note?.trim() || null,
             items: {
               create: body.lines.map((l) => {
@@ -109,7 +112,7 @@ stockCountsRouter.post(
       { timeout: 60_000 }
     );
 
-    res.status(201).json(await countDetail(count.id, user.organizationId, await mayViewCosts(user)));
+    res.status(201).json(await countDetail(count.id, user.organizationId, showSystem));
   })
 );
 
@@ -177,7 +180,11 @@ stockCountsRouter.get(
       ORDER BY c.created_at DESC
       LIMIT 500`;
 
-    res.json(rows.map((r) => (showCosts ? r : { ...r, short_value: null, over_value: null })));
+    res.json(
+      rows.map((r) =>
+        showCosts ? r : { ...r, short_qty: null, over_qty: null, short_value: null, over_value: null }
+      )
+    );
   })
 );
 
@@ -285,9 +292,19 @@ async function countDetail(id: string, organizationId: string, showCosts: boolea
       const sold = r3(f?.sold ?? 0);
       const sent = r3(f?.sent ?? 0);
       const adjusted = r3(f?.adjusted ?? 0);
-      return {
+      const line = {
         product_id: i.productId,
         product_name: i.productName,
+        counted: num(i.counted),
+        matched: difference === 0,
+      };
+      // Staff: no book figures at all, or the next count could be copied.
+      if (!showCosts) {
+        return { ...line, since: null, opening: null, received: null, sold: null, sent: null, adjusted: null,
+          expected: null, difference: null, cost_price: null, value: null };
+      }
+      return {
+        ...line,
         since: f?.since ?? null,
         opening: r3(num(i.expected) - received + sold + sent - adjusted),
         received,
@@ -295,10 +312,9 @@ async function countDetail(id: string, organizationId: string, showCosts: boolea
         sent,
         adjusted,
         expected: num(i.expected),
-        counted: num(i.counted),
         difference,
-        cost_price: showCosts ? num(i.costPrice) : null,
-        value: showCosts ? Math.round(difference * num(i.costPrice) * 100) / 100 : null,
+        cost_price: num(i.costPrice),
+        value: Math.round(difference * num(i.costPrice) * 100) / 100,
       };
     }),
   };

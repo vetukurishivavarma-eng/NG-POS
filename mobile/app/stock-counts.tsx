@@ -67,14 +67,22 @@ function CountCard({ count: c, open, onToggle }: { count: StockCountSummary; ope
           {c.device_name ? ` · ${c.device_name}` : ''}
         </Text>
         <Text style={styles.meta}>{c.lines} products counted</Text>
-        <Text style={[styles.line, { color: c.short_lines ? colors.danger : colors.textMuted }]}>
-          Short: {c.short_lines} lines, {q3(c.short_qty)} units
-          {showCosts && c.short_value != null ? ` · ${formatKwacha(c.short_value)}` : ''}
-        </Text>
-        <Text style={[styles.line, { color: c.over_lines ? colors.success : colors.textMuted }]}>
-          Over: {c.over_lines} lines, {q3(c.over_qty)} units
-          {showCosts && c.over_value != null ? ` · ${formatKwacha(c.over_value)}` : ''}
-        </Text>
+        {c.short_qty == null ? (
+          <Text style={[styles.line, { color: c.short_lines + c.over_lines ? colors.danger : colors.textMuted }]}>
+            {c.short_lines + c.over_lines ? `${c.short_lines + c.over_lines} products did not match` : 'Everything matched'}
+          </Text>
+        ) : (
+          <>
+            <Text style={[styles.line, { color: c.short_lines ? colors.danger : colors.textMuted }]}>
+              Short: {c.short_lines} lines, {q3(c.short_qty)} units
+              {showCosts && c.short_value != null ? ` · ${formatKwacha(c.short_value)}` : ''}
+            </Text>
+            <Text style={[styles.line, { color: c.over_lines ? colors.success : colors.textMuted }]}>
+              Over: {c.over_lines} lines, {q3(c.over_qty ?? 0)} units
+              {showCosts && c.over_value != null ? ` · ${formatKwacha(c.over_value)}` : ''}
+            </Text>
+          </>
+        )}
       </Pressable>
       {open ? <CountLines id={c.id} /> : null}
     </Card>
@@ -87,7 +95,7 @@ function CountLines({ id }: { id: string }) {
   const detail = useQuery({ queryKey: ['stock-count', id], queryFn: () => stockCounts.get(id) });
   if (detail.isLoading) return <Loading label="Loading lines" />;
   if (detail.error || !detail.data) return <Text style={styles.err}>{errorMessage(detail.error)}</Text>;
-  const items = detail.data.items.filter((i) => all || i.difference !== 0);
+  const items = detail.data.items.filter((i) => all || !i.matched);
 
   return (
     <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
@@ -96,8 +104,14 @@ function CountLines({ id }: { id: string }) {
       {items.map((i) => (
         <View key={i.product_id} style={styles.item}>
           <Text style={styles.itemName}>{i.product_name}</Text>
+          {i.expected == null || i.difference == null ? (
+            <Text style={[styles.meta, !i.matched && { color: colors.danger }]}>
+              Counted {q3(i.counted)}{i.matched ? '' : ' · does not match'}
+            </Text>
+          ) : (
+          <>
           <Text style={styles.meta}>
-            Opening {q3(i.opening)}
+            Opening {q3(i.opening ?? 0)}
             {i.since ? ` (${new Date(i.since).toLocaleDateString()})` : ''}
             {i.received ? ` + received ${q3(i.received)}` : ''}
             {i.sold ? ` − sold ${q3(i.sold)}` : ''}
@@ -113,6 +127,8 @@ function CountLines({ id }: { id: string }) {
               {showCosts && i.value != null ? ` · ${formatKwacha(Math.abs(i.value))}` : ''}
             </Text>
           ) : null}
+          </>
+          )}
         </View>
       ))}
       <View style={styles.buttons}>
@@ -124,7 +140,10 @@ function CountLines({ id }: { id: string }) {
 }
 
 function exportCount(format: 'pdf' | 'csv', d: StockCountDetail, showCosts: boolean) {
-  const cols = ['Product', 'Opening', 'Received', 'Sold', 'Sent', 'Adjusted', 'Should be', 'Counted', 'Difference', ...(showCosts ? ['Value'] : [])];
+  const cols = showCosts
+    ? ['Product', 'Opening', 'Received', 'Sold', 'Sent', 'Adjusted', 'Should be', 'Counted', 'Difference', 'Value']
+    : ['Product', 'Counted', 'Matches'];
+  const n = (v: number | null) => q3(v ?? 0);
   const short = d.items.reduce((n, i) => n + Math.min(i.value ?? 0, 0), 0);
   const over = d.items.reduce((n, i) => n + Math.max(i.value ?? 0, 0), 0);
   return shareStatement(
@@ -138,18 +157,12 @@ function exportCount(format: 'pdf' | 'csv', d: StockCountDetail, showCosts: bool
         ...(showCosts ? [`Short: ${formatKwacha(-short)}  Over: ${formatKwacha(over)}`] : []),
       ],
       columns: cols.map((label) => ({ label })),
-      rows: d.items.map((i) => [
-        i.product_name,
-        q3(i.opening),
-        q3(i.received),
-        q3(i.sold),
-        q3(i.sent),
-        q3(i.adjusted),
-        q3(i.expected),
-        q3(i.counted),
-        q3(i.difference),
-        ...(showCosts ? [formatKwacha(i.value ?? 0)] : []),
-      ]),
+      rows: d.items.map((i) =>
+        showCosts
+          ? [i.product_name, n(i.opening), n(i.received), n(i.sold), n(i.sent), n(i.adjusted), n(i.expected),
+             q3(i.counted), n(i.difference), formatKwacha(i.value ?? 0)]
+          : [i.product_name, q3(i.counted), i.matched ? 'Yes' : 'No']
+      ),
       empty: 'Nothing counted.',
     },
     `Stock-Count-${d.store_name}-${d.created_at.slice(0, 10)}`
