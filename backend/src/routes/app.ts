@@ -125,7 +125,12 @@ appRouter.get(
     }
 
     const installed = q.build ?? 0;
-    const updateAvailable = installed < latest.buildNumber;
+    // A device already running the published version name is current, whatever
+    // build number it reports. Without this, an APK assembled with a stale
+    // versionCode (1.29.1 shipped as vc45 while the release said build 46) is
+    // offered itself forever: installing it reports the same old number back.
+    const sameVersion = !!q.version && q.version === latest.version;
+    const updateAvailable = !sameVersion && installed < latest.buildNumber;
 
     // Compulsory two ways: the release says so, or the installed build is below
     // the floor it sets. The second is what covers a build that must not keep
